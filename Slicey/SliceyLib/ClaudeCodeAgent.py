@@ -12,6 +12,7 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,7 @@ class ClaudeCodeSession:
         self.unsetVars = unsetVars
         self.client = None
         self._interrupted = False
+        self._systemPromptFile = None
 
     def _handler(self, name):
         async def handler(args):
@@ -153,6 +155,7 @@ class ClaudeCodeSession:
             for t in self.tools
         ])
         os.makedirs(self.workDir, exist_ok=True)
+        self._writeSystemPromptFile()
         return ClaudeAgentOptions(
             mcp_servers={SERVER_NAME: server},
             strict_mcp_config=True,  # only Slicey's tools, not the user's other MCP servers/connectors
@@ -160,7 +163,7 @@ class ClaudeCodeSession:
             allowed_tools=[f"mcp__{SERVER_NAME}__*"],  # Slicey asks for confirmation itself
             permission_mode="dontAsk",
             setting_sources=[],  # do not load the user's Claude Code settings / CLAUDE.md
-            system_prompt=self.systemPrompt,
+            system_prompt={"type": "file", "path": self._systemPromptFile},
             model=self.model or None,
             effort=self.effort or None,
             cwd=self.workDir,
@@ -170,6 +173,23 @@ class ClaudeCodeSession:
             include_partial_messages=True,  # stream the reply text
         )
 
+    def _writeSystemPromptFile(self):
+        """Writes the system prompt to a file for Claude Code to read. The SDK would pass a prompt
+        given as text on Claude Code's command line, which Windows limits to 32767 characters: with
+        long custom instructions, starting Claude Code then failed with "Claude Code not found"."""
+        self._removeSystemPromptFile()
+        fd, self._systemPromptFile = tempfile.mkstemp(prefix="system_prompt_", suffix=".txt", dir=self.workDir)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(self.systemPrompt or "")
+
+    def _removeSystemPromptFile(self):
+        path, self._systemPromptFile = self._systemPromptFile, None
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
     async def start(self):
         from claude_agent_sdk import ClaudeSDKClient
 
@@ -178,7 +198,11 @@ class ClaudeCodeSession:
         for var in self.unsetVars:
             os.environ.pop(var, None)
         self.client = ClaudeSDKClient(self._options())
-        await self.client.connect()
+        try:
+            await self.client.connect()
+        except BaseException:
+            self._removeSystemPromptFile()
+            raise
 
     async def send(self, text):
         """Sends a user message and streams the agent's work until its reply is complete."""
@@ -224,4 +248,7 @@ class ClaudeCodeSession:
     async def close(self):
         if self.client is not None:
             client, self.client = self.client, None
-            await client.disconnect()
+            try:
+                await client.disconnect()
+            finally:
+                self._removeSystemPromptFile()
