@@ -152,7 +152,9 @@ def _markdownFragment(text):
     runStart = None
     for position in range(1, document.characterCount()):
         cursor.setPosition(position)
-        if cursor.charFormat().fontFamily():
+        # (QTextCharFormat.fontFamily() crashes in Qt6 if the format has no font family)
+        charFormat = cursor.charFormat()
+        if charFormat.hasProperty(qt.QTextFormat.FontFamilies) or charFormat.hasProperty(qt.QTextFormat.FontFamily):
             if runStart is None:
                 runStart = position - 1
         elif runStart is not None:
