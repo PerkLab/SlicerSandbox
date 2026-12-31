@@ -16,7 +16,7 @@ def _findContainingRoot(path):
     inside a shared folder cannot be used to escape it.
     """
     resolved = Path(path).expanduser().resolve()
-    for folder in Settings.getSharedFolders():
+    for folder in _readableFolders():
         root = _resolveRoot(folder["path"])
         try:
             if resolved == root or resolved.is_relative_to(root):
@@ -26,9 +26,21 @@ def _findContainingRoot(path):
     return None, resolved
 
 
-def listSharedFolders():
+def _readableFolders():
+    """The user's shared folders, plus the active skill folders (read-only), which the model
+    opens skill files from."""
+    from . import Skills
+    folders = list(Settings.getSharedFolders())
+    known = {str(_resolveRoot(f["path"])) for f in folders}
+    for path in Skills.activeFolders():
+        if str(_resolveRoot(path)) not in known:
+            folders.append({"path": path, "writable": False, "skills": True})
+    return folders
+
+
+def listSharedFolders(includeSkillFolders=True):
     result = []
-    for folder in Settings.getSharedFolders():
+    for folder in (_readableFolders() if includeSkillFolders else Settings.getSharedFolders()):
         root = _resolveRoot(folder["path"])
         result.append({
             "path": str(root),

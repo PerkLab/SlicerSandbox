@@ -124,7 +124,7 @@ class ClaudeCodeSession:
     """
 
     def __init__(self, systemPrompt, tools, callTool, onEvent, workDir, model="", effort="", env=None,
-                 unsetVars=()):
+                 unsetVars=(), skillsPlugin=None):
         self.systemPrompt = systemPrompt
         self.workDir = workDir
         self.tools = tools
@@ -134,6 +134,7 @@ class ClaudeCodeSession:
         self.effort = effort
         self.env = dict(env or {})  # for the Claude Code process, on top of this process's environment
         self.unsetVars = unsetVars
+        self.skillsPlugin = skillsPlugin  # folder of a Claude Code plugin with the skills, or None
         self.client = None
         self._interrupted = False
         self._systemPromptFile = None
@@ -156,11 +157,22 @@ class ClaudeCodeSession:
         ])
         os.makedirs(self.workDir, exist_ok=True)
         self._writeSystemPromptFile()
+        # With skills, the one built-in tool is Skill, which loads the text of a skill. The skills
+        # come from Slicey's plugin only: setting_sources=[] keeps the user's own skills out.
+        skillOptions = {}
+        if self.skillsPlugin:
+            skillOptions = {"plugins": [{"type": "local", "path": self.skillsPlugin}], "skills": "all"}
+        env = dict(self.env)
+        if self.skillsPlugin:
+            # room for the descriptions of all skills; by default Claude Code shortens them
+            env.setdefault("SLASH_COMMAND_TOOL_CHAR_BUDGET", "100000")
         return ClaudeAgentOptions(
             mcp_servers={SERVER_NAME: server},
             strict_mcp_config=True,  # only Slicey's tools, not the user's other MCP servers/connectors
-            tools=[],  # no built-in tools: files only through the shared folders, code only through Slicer
-            allowed_tools=[f"mcp__{SERVER_NAME}__*"],  # Slicey asks for confirmation itself
+            # no built-in tools: files only through the shared folders, code only through Slicer
+            tools=["Skill"] if self.skillsPlugin else [],
+            allowed_tools=[f"mcp__{SERVER_NAME}__*"] + (["Skill"] if self.skillsPlugin else []),  # Slicey asks for confirmation itself
+            **skillOptions,
             permission_mode="dontAsk",
             setting_sources=[],  # do not load the user's Claude Code settings / CLAUDE.md
             system_prompt={"type": "file", "path": self._systemPromptFile},
@@ -168,7 +180,7 @@ class ClaudeCodeSession:
             effort=self.effort or None,
             cwd=self.workDir,
             max_buffer_size=MAX_BUFFER_SIZE,
-            env=self.env,
+            env=env,
             stderr=_logStderr,
             include_partial_messages=True,  # stream the reply text
         )

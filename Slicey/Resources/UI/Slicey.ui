@@ -388,6 +388,70 @@
        </widget>
       </item>
       <item>
+       <widget class="QGroupBox" name="skillsGroupBox">
+        <property name="title">
+         <string>Skills</string>
+        </property>
+        <layout class="QVBoxLayout" name="skillsLayout">
+         <item>
+          <widget class="QLabel" name="skillsLabel">
+           <property name="text">
+            <string>Skills are tested recipes for Slicer tasks (a folder for each skill, with a SKILL.md file). Slicey gives the skills that match a request to the model. Install a skill set from the address of a zip file, or add a folder of your own. A skill in a later row replaces one of the same name in an earlier row.</string>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QTableWidget" name="skillsTable">
+           <property name="selectionMode">
+            <enum>QAbstractItemView::NoSelection</enum>
+           </property>
+           <column>
+            <property name="text">
+             <string>Folder</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string>Use</string>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string/>
+            </property>
+           </column>
+           <column>
+            <property name="text">
+             <string/>
+            </property>
+           </column>
+          </widget>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="skillsButtonsLayout">
+           <item>
+            <widget class="QPushButton" name="installSkillsFromUrlButton">
+             <property name="text">
+              <string>Install from URL...</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="addSkillsFolderButton">
+             <property name="text">
+              <string>Add local folder...</string>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
        <widget class="QGroupBox" name="groupBox_3">
         <property name="title">
          <string>Custom instructions</string>

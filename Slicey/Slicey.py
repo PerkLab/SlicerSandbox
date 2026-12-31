@@ -15,7 +15,7 @@ import qt
 import slicer
 from slicer.ScriptedLoadableModule import *
 
-from SliceyLib import ClaudeClient, FolderAccess, PythonExecutor, Settings
+from SliceyLib import ClaudeClient, FolderAccess, PythonExecutor, Settings, Skills
 
 logger = logging.getLogger(__name__)
 
@@ -532,6 +532,7 @@ class SliceyLogic(ScriptedLoadableModuleLogic):
         if self._busy:
             return
         PythonExecutor.markNewPrompt()
+        Skills.selectForRequest(text)
         self._appendMessage({"role": "user", "content": text})
         self._cancelRequested = False
         self._busy = True
@@ -576,7 +577,9 @@ class SliceyLogic(ScriptedLoadableModuleLogic):
 
     def _startAgentTurn(self, text):
         backend = Settings.getBackend()
-        config = (backend, Settings.getBackendModel(backend), Settings.getEffort(), Settings.getPastChatsAccess())
+        # The agent gets its skills when it starts: a change of the skill sets needs a new session.
+        config = (backend, Settings.getBackendModel(backend), Settings.getEffort(), Settings.getPastChatsAccess(),
+                  Skills.deliveryMode(backend), tuple(Skills.activeFolders()))
         context = ClaudeClient.buildContextText()
         message = text
         try:
@@ -1361,6 +1364,14 @@ class SliceyWidget(ScriptedLoadableModuleWidget):
         self.ui.foldersTable.verticalHeader().visible = False
         self.ui.addFolderButton.clicked.connect(self.onAddFolderClicked)
 
+        self.ui.skillsTable.horizontalHeader().setSectionResizeMode(0, qt.QHeaderView.Stretch)
+        self.ui.skillsTable.verticalHeader().visible = False
+        self.ui.skillsTable.setContextMenuPolicy(qt.Qt.CustomContextMenu)
+        self.ui.skillsTable.customContextMenuRequested.connect(self.onSkillsTableContextMenu)
+        self.ui.addSkillsFolderButton.clicked.connect(self.onAddSkillsFolderClicked)
+        self.ui.installSkillsFromUrlButton.clicked.connect(self.onInstallSkillsFromUrlClicked)
+        self._refreshSkillsTable()
+
         self.ui.customInstructionsTextEdit.plainText = Settings.getCustomSystemPromptText()
         self.ui.customInstructionsTextEdit.textChanged.connect(self.onCustomInstructionsChanged)
 
@@ -1378,7 +1389,7 @@ class SliceyWidget(ScriptedLoadableModuleWidget):
         self._refreshPastChats()
 
     def _refreshFoldersTable(self):
-        folders = FolderAccess.listSharedFolders()
+        folders = FolderAccess.listSharedFolders(includeSkillFolders=False)
         self.ui.foldersTable.setRowCount(len(folders))
         for row, folder in enumerate(folders):
             label = folder["path"] + ("" if folder["exists"] else "  [missing]")
@@ -1399,6 +1410,99 @@ class SliceyWidget(ScriptedLoadableModuleWidget):
             removeButton = qt.QPushButton("Remove")
             removeButton.clicked.connect(lambda checked=False, p=folder["path"]: self.onRemoveFolderClicked(p))
             self.ui.foldersTable.setCellWidget(row, 2, removeButton)
+
+    def _refreshSkillsTable(self):
+        """One row per skill folder. A skill set installed from a URL can be updated from it."""
+        sources = Skills.getSources()
+        table = self.ui.skillsTable
+        table.setRowCount(len(sources))
+        for row, source in enumerate(sources):
+            path = source["path"]
+            label = source["url"] or path
+            text = f"{label}  ({Skills.countSkills(path)} skills)" if os.path.isdir(path) else f"{label}  [missing]"
+            pathItem = qt.QTableWidgetItem(text)
+            pathItem.setToolTip(f"Installed from {source['url']}\ninto {path}" if source["url"] else path)
+            pathItem.setFlags(pathItem.flags() & ~qt.Qt.ItemIsEditable)
+            table.setItem(row, 0, pathItem)
+
+            useCheck = qt.QCheckBox()
+            useCheck.checked = source["enabled"]
+            useCheck.toggled.connect(lambda checked, p=path: Skills.setSourceEnabled(p, checked))
+            cellWidget = qt.QWidget()
+            cellLayout = qt.QHBoxLayout(cellWidget)
+            cellLayout.setContentsMargins(0, 0, 0, 0)
+            cellLayout.setAlignment(qt.Qt.AlignCenter)
+            cellLayout.addWidget(useCheck)
+            table.setCellWidget(row, 1, cellWidget)
+
+            if source["url"]:
+                updateButton = qt.QPushButton("Update")
+                updateButton.toolTip = "Download this skill set again and replace the installed one"
+                updateButton.clicked.connect(lambda checked=False, u=source["url"]: self._installSkills(u))
+                table.setCellWidget(row, 2, updateButton)
+            else:
+                table.removeCellWidget(row, 2)
+
+            removeButton = qt.QPushButton("Remove")
+            removeButton.toolTip = ("Take this skill set off the list and erase its installed files" if source["url"]
+                                    else "Take this folder off the list (the folder itself is kept)")
+            removeButton.clicked.connect(lambda checked=False, p=path: self.onRemoveSkillsFolderClicked(p))
+            table.setCellWidget(row, 3, removeButton)
+
+    def onSkillsTableContextMenu(self, position):
+        table = self.ui.skillsTable
+        row = table.rowAt(position.y())
+        sources = Skills.getSources()
+        if row < 0 or row >= len(sources):
+            return
+        source = sources[row]
+        path, url = source["path"], source["url"]
+        menu = qt.QMenu(table)
+        openAction = menu.addAction("Open local folder")
+        openAction.enabled = os.path.isdir(path)
+        openAction.triggered.connect(lambda: qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(path)))
+        if url:
+            copyAction = menu.addAction("Copy URL")
+            copyAction.triggered.connect(lambda: slicer.app.clipboard().setText(url))
+            updateAction = menu.addAction("Update")
+            updateAction.triggered.connect(lambda: self._installSkills(url))
+        removeAction = menu.addAction("Remove")
+        removeAction.triggered.connect(lambda: self.onRemoveSkillsFolderClicked(path))
+        menu.exec_(table.viewport().mapToGlobal(position))
+
+    def onAddSkillsFolderClicked(self):
+        directory = qt.QFileDialog.getExistingDirectory(self.parent, "Select a folder of skills (a folder for each skill, with a SKILL.md file)")
+        if not directory:
+            return
+        Skills.addSource(directory)
+        self._refreshSkillsTable()
+
+    def onInstallSkillsFromUrlClicked(self):
+        url = qt.QInputDialog.getText(
+            self.parent, "Install skills from URL",
+            "Address of a zip file of skills (a folder for each skill, with a SKILL.md file):\n\n"
+            "Skills are instructions that Slicey follows, including code that it runs.\n"
+            "Install them only from a source that you trust.")
+        if url and url.strip():
+            self._installSkills(url.strip())
+
+    def _installSkills(self, url):
+        """Downloads and installs a skill set, or replaces it if it is installed already."""
+        try:
+            with slicer.util.tryWithErrorDisplay("Could not install the skills.", waitCursor=True):
+                folder, count = Skills.installFromUrl(url)
+                slicer.util.showStatusMessage(f"Installed {count} skills from {url}", 5000)
+        finally:
+            self._refreshSkillsTable()
+
+    def onRemoveSkillsFolderClicked(self, path):
+        source = next((s for s in Skills.getSources() if s["path"] == path), None)
+        if source and source["url"] and not slicer.util.confirmOkCancelDisplay(
+                f"Remove the skill set installed from\n{source['url']}\nand erase its files in\n{path}?",
+                windowTitle="Remove skills"):
+            return
+        Skills.removeSource(path)
+        self._refreshSkillsTable()
 
     def onAddFolderClicked(self):
         directory = qt.QFileDialog.getExistingDirectory(self.parent, "Select folder to share with Slicey")
@@ -1841,7 +1945,78 @@ class SliceyTest(ScriptedLoadableModuleTest):
     def runTest(self):
         self.setUp()
         self.test_FolderAccessSandboxing()
+        self.test_Skills()
         self.tearDown()
+
+    def test_Skills(self):
+        import os
+        import shutil
+        import tempfile
+
+        savedSources = Skills.getSources()
+        tempRoot = tempfile.mkdtemp(prefix="SliceyTest_")
+        try:
+            def writeSkill(name, header, body):
+                os.makedirs(os.path.join(tempRoot, name))
+                with open(os.path.join(tempRoot, name, "SKILL.md"), "w", encoding="utf-8") as f:
+                    f.write(f"---\nname: {name}\n{header}\n---\n{body}\n")
+
+            writeSkill("rules", 'description: Rules for every request\nmetadata:\n  category: general\n  always: "true"',
+                       "Print what you did.")
+            writeSkill("load-volume", 'description: "Use when the user wants an image volume loaded: from a file"\n'
+                       "metadata:\n  category: load", "vol = slicer.util.loadVolume(path)")
+            writeSkill("segment-threshold", "description: >\n  Use when the user wants a segment\n  made with a threshold\n"
+                       "metadata:\n  category: segment", "Use the Threshold effect of the Segment Editor.")
+            with open(os.path.join(tempRoot, "README.md"), "w") as f:
+                f.write("Not a skill.")
+
+            Skills.setSources([])
+            Skills.addSource(tempRoot)
+            self.assertEqual(len(Skills.activeFolders()), 1)
+            skills = Skills.loadSkills()
+            self.assertEqual(sorted(skills), ["load-volume", "rules", "segment-threshold"])
+            self.assertEqual(skills["load-volume"]["description"], "Use when the user wants an image volume loaded: from a file")
+            self.assertEqual(skills["segment-threshold"]["description"], "Use when the user wants a segment made with a threshold")
+            self.assertEqual(skills["segment-threshold"]["category"], "segment")
+
+            # The skill marked "always" comes first, then the best match for the request.
+            text, given = Skills.buildPrompt(skills, "Segment the bone with a threshold of 300", 12000)
+            self.assertEqual(given[:2], ["rules", "segment-threshold"])
+            self.assertIn("Use the Threshold effect", text)
+
+            # For Claude Code the skills are written as a plugin, without the one that is always in the prompt.
+            pluginFolder = Skills.writePlugin(os.path.join(tempRoot + "_plugin"))
+            try:
+                self.assertTrue(os.path.isfile(os.path.join(pluginFolder, ".claude-plugin", "plugin.json")))
+                self.assertEqual(sorted(os.listdir(os.path.join(pluginFolder, "skills"))), ["load-volume", "segment-threshold"])
+            finally:
+                shutil.rmtree(tempRoot + "_plugin", ignore_errors=True)
+            text, given = Skills.nativePromptText(skills)
+            self.assertEqual(given, ["rules"])
+            self.assertIn("Print what you did.", text)
+            self.assertNotIn("loadVolume", text)
+
+            # A skill folder can be read by the model without being a shared folder.
+            Settings.setSharedFolders([])
+            result = FolderAccess.readTextFile(os.path.join(tempRoot, "rules", "SKILL.md"))
+            self.assertNotIn("error", result)
+            result = FolderAccess.writeTextFile(os.path.join(tempRoot, "rules", "SKILL.md"), "nope")
+            self.assertIn("error", result)
+
+            # A folder that is switched off gives no skills; removing a local folder keeps its files.
+            Skills.setSourceEnabled(Skills.getSources()[0]["path"], False)
+            self.assertEqual(Skills.loadSkills(), {})
+            Skills.removeSource(Skills.getSources()[0]["path"])
+            self.assertEqual(Skills.getSources(), [])
+            self.assertTrue(os.path.isfile(os.path.join(tempRoot, "rules", "SKILL.md")))
+
+            with self.assertRaises(ValueError):
+                Skills.installFromUrl("file:///not-allowed.zip")
+
+            self.delayDisplay("Skills test passed")
+        finally:
+            Skills.setSources(savedSources)
+            shutil.rmtree(tempRoot, ignore_errors=True)
 
     def test_FolderAccessSandboxing(self):
         import os

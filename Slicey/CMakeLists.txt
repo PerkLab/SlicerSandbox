@@ -15,6 +15,7 @@ set(MODULE_PYTHON_SCRIPTS
   ${MODULE_NAME}Lib/CodexAgent.py
   ${MODULE_NAME}Lib/RiskCheck.py
   ${MODULE_NAME}Lib/ServerRelay.py
+  ${MODULE_NAME}Lib/Skills.py
   )
 
 set(MODULE_PYTHON_RESOURCES

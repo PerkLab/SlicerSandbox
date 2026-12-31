@@ -3,6 +3,7 @@ import logging
 import slicer
 
 from . import ChatHistory
+from . import Skills
 from . import FolderAccess
 from . import PythonExecutor
 from . import Settings
@@ -65,6 +66,10 @@ TOOLS = [
             "Prefer slicer.util.reloadScriptedModule('ModuleName') after editing a module rather than "
             "restarting Slicer. Set a dict on a variable named __execResult if you want structured "
             "data back in addition to stdout/stderr.\n"
+            "When it runs in the user's current Slicer window, variables, imports and functions "
+            "defined by one call are still defined in the next calls of the conversation. If the code "
+            "raises an exception, the nodes it added to the scene are removed and its variables are "
+            "discarded, so fix the error and send the complete code again.\n"
             "Where this runs is fixed by the user in the Settings panel's Execution section, not by "
             "you: either their already-open Slicer window (affects their live scene/GUI immediately), "
             "or a separate, isolated companion Slicer process with no scene loaded.\n"
@@ -162,6 +167,10 @@ def buildContextText():
     customText = Settings.getCustomSystemPromptText().strip()
     if customText:
         text += f"\n\nAdditional instructions from the user:\n{customText}"
+
+    skillsText = Skills.promptText()
+    if skillsText:
+        text += f"\n\n{skillsText}"
 
     return text
 

@@ -32,6 +32,7 @@ from . import ClaudeCodeAgent
 from . import CodexAgent
 from . import ServerRelay
 from . import Settings
+from . import Skills
 
 logger = logging.getLogger(__name__)
 
@@ -188,10 +189,13 @@ def createSession(backend, systemPrompt, tools, callTool, onEvent):
     model = Settings.getBackendModel(backend)
     effort = Settings.getEffort()
     workDir = Settings.AGENT_WORK_DIR
+    skillsPlugin = None
+    if Skills.deliveryMode(backend) == "native":
+        skillsPlugin = Skills.writePlugin(os.path.join(workDir, "skills-plugin"))
     if backend == "claude":
         ensureClaudeAgentSdk()
         return ClaudeCodeAgent.ClaudeCodeSession(systemPrompt, tools, callTool, onEvent, workDir, model, effort,
-                                                 unsetVars=ClaudeCodeAgent.ANTHROPIC_VARS)
+                                                 unsetVars=ClaudeCodeAgent.ANTHROPIC_VARS, skillsPlugin=skillsPlugin)
     if backend == "server":
         ensureClaudeAgentSdk()
         url = Settings.getLlmServerUrl().rstrip("/")
@@ -210,7 +214,8 @@ def createSession(backend, systemPrompt, tools, callTool, onEvent):
             "ENABLE_TOOL_SEARCH": "false", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         }
         return ClaudeCodeAgent.ClaudeCodeSession(systemPrompt, tools, callTool, onEvent, workDir, model, effort,
-                                                 env=env, unsetVars=("ANTHROPIC_AUTH_TOKEN",))
+                                                 env=env, unsetVars=("ANTHROPIC_AUTH_TOKEN",),
+                                                 skillsPlugin=skillsPlugin)
     if backend in ("codex", "codex-api"):
         home = Settings.CODEX_API_HOME if backend == "codex-api" else None
         return CodexAgent.CodexSession(systemPrompt, tools, callTool, onEvent, workDir, model, effort, home)
