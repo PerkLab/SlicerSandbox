@@ -92,23 +92,53 @@ def getPythonConsoleOutput(historyIndex=0, offset=0, length=None):
     }
 
 
+# Namespace shared by all the scripts of a conversation, so that variables, imports and functions
+# defined by one run_python_in_slicer call are still there in the next one (as in the Python console).
+# Models write follow-up scripts that way whether they are told or not; with a new namespace for
+# each script they got a NameError and had to do the earlier steps again.
+# None until the first script runs; dropped when a new chat starts or the scene is closed.
+_persistentGlobals = None
+_sceneCloseObserverAdded = False
+
+
+def resetPersistentVariables():
+    """Forgets the variables that earlier scripts defined. Called when a new chat starts and when
+    the scene is closed (the variables would refer to nodes that no longer exist)."""
+    global _persistentGlobals
+    _persistentGlobals = None
+
+
+def _getPersistentGlobals():
+    global _persistentGlobals, _sceneCloseObserverAdded
+    if not _sceneCloseObserverAdded:
+        slicer.mrmlScene.AddObserver(slicer.vtkMRMLScene.StartCloseEvent, lambda caller, event: resetPersistentVariables())
+        _sceneCloseObserverAdded = True
+    if _persistentGlobals is None:
+        import ctk
+        import qt
+        import vtk
+
+        _persistentGlobals = {
+            "slicer": slicer, "vtk": vtk, "qt": qt, "ctk": ctk,
+            "getPythonConsoleOutput": getPythonConsoleOutput,
+        }
+        try:
+            import numpy
+            _persistentGlobals["numpy"] = numpy
+        except ImportError:
+            pass
+    return _persistentGlobals
+
+
 def executeInProcess(code):
     """Executes `code` directly inside this already-running Slicer process. Must be called
     from the main thread (touches slicer/vtk/qt/ctk).
-    """
-    import ctk
-    import qt
-    import vtk
 
-    execGlobals = {
-        "slicer": slicer, "vtk": vtk, "qt": qt, "ctk": ctk,
-        "getPythonConsoleOutput": getPythonConsoleOutput,
-    }
-    try:
-        import numpy
-        execGlobals["numpy"] = numpy
-    except ImportError:
-        pass
+    Variables defined by the code stay available to the code of later calls, see
+    resetPersistentVariables().
+    """
+    execGlobals = _getPersistentGlobals()
+    execGlobals.pop("__execResult", None)  # of an earlier call
 
     stdoutBuf = io.StringIO()
     stderrBuf = io.StringIO()

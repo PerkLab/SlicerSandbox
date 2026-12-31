@@ -371,6 +371,7 @@ class SliceyLogic(ScriptedLoadableModuleLogic):
 
     def resetConversation(self):
         self.messages = []
+        PythonExecutor.resetPersistentVariables()
         self._preamble = ""
         # A new chat gets a new log file, named from the timestamp of its first message.
         self.chatLogPath = None
@@ -1946,7 +1947,36 @@ class SliceyTest(ScriptedLoadableModuleTest):
         self.setUp()
         self.test_FolderAccessSandboxing()
         self.test_Skills()
+        self.test_PersistentVariables()
         self.tearDown()
+
+    def test_PersistentVariables(self):
+        PythonExecutor.resetPersistentVariables()
+        try:
+            result = PythonExecutor.executeInProcess("sliceyTestValue = 21\n__execResult = {'value': sliceyTestValue}")
+            self.assertTrue(result["success"])
+            self.assertEqual(result["result"], {"value": 21})
+
+            # A later script sees the variable; the structured result of the earlier one is not returned again.
+            result = PythonExecutor.executeInProcess("print(sliceyTestValue * 2)")
+            self.assertTrue(result["success"])
+            self.assertEqual(result["stdout"].strip(), "42")
+            self.assertIsNone(result["result"])
+
+            # A new chat and closing the scene both start from an empty namespace.
+            PythonExecutor.resetPersistentVariables()
+            result = PythonExecutor.executeInProcess("print(sliceyTestValue)")
+            self.assertFalse(result["success"])
+            self.assertIn("NameError", result["error"])
+
+            PythonExecutor.executeInProcess("sliceyTestValue = 1")
+            slicer.mrmlScene.Clear(0)
+            result = PythonExecutor.executeInProcess("print(sliceyTestValue)")
+            self.assertFalse(result["success"])
+
+            self.delayDisplay("Persistent variables test passed")
+        finally:
+            PythonExecutor.resetPersistentVariables()
 
     def test_Skills(self):
         import os
