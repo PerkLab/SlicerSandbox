@@ -1948,35 +1948,87 @@ class SliceyTest(ScriptedLoadableModuleTest):
         self.test_FolderAccessSandboxing()
         self.test_Skills()
         self.test_PersistentVariables()
+        self.test_StepwiseExecution()
         self.tearDown()
 
     def test_PersistentVariables(self):
         PythonExecutor.resetPersistentVariables()
+        run = lambda code: PythonExecutor.executeInProcess(code, stepwise=False, apiPreCheck=False)
         try:
-            result = PythonExecutor.executeInProcess("sliceyTestValue = 21\n__execResult = {'value': sliceyTestValue}")
+            result = run("sliceyTestValue = 21\n__execResult = {'value': sliceyTestValue}")
             self.assertTrue(result["success"])
             self.assertEqual(result["result"], {"value": 21})
 
             # A later script sees the variable; the structured result of the earlier one is not returned again.
-            result = PythonExecutor.executeInProcess("print(sliceyTestValue * 2)")
+            result = run("print(sliceyTestValue * 2)")
             self.assertTrue(result["success"])
             self.assertEqual(result["stdout"].strip(), "42")
             self.assertIsNone(result["result"])
 
             # A new chat and closing the scene both start from an empty namespace.
             PythonExecutor.resetPersistentVariables()
-            result = PythonExecutor.executeInProcess("print(sliceyTestValue)")
+            result = run("print(sliceyTestValue)")
             self.assertFalse(result["success"])
             self.assertIn("NameError", result["error"])
 
-            PythonExecutor.executeInProcess("sliceyTestValue = 1")
+            run("sliceyTestValue = 1")
             slicer.mrmlScene.Clear(0)
-            result = PythonExecutor.executeInProcess("print(sliceyTestValue)")
+            result = run("print(sliceyTestValue)")
             self.assertFalse(result["success"])
 
             self.delayDisplay("Persistent variables test passed")
         finally:
             PythonExecutor.resetPersistentVariables()
+
+    def test_StepwiseExecution(self):
+        PythonExecutor.resetPersistentVariables()
+        slicer.mrmlScene.Clear(0)
+        run = lambda code: PythonExecutor.executeInProcess(code, stepwise=True, apiPreCheck=True)
+        try:
+            # API pre-check: a name that does not exist stops the script before anything of it runs.
+            result = run("sliceyNode = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLModelNode', 'SliceyPreCheck')\n"
+                         "slicer.util.sliceyNoSuchFunction()")
+            self.assertFalse(result["success"])
+            self.assertIn("NOT run", result["error"])
+            self.assertIn("slicer.util has no attribute 'sliceyNoSuchFunction'", result["error"])
+            self.assertIsNone(slicer.mrmlScene.GetFirstNodeByName("SliceyPreCheck"))
+
+            result = run("print(sliceyUndefinedName)")
+            self.assertFalse(result["success"])
+            self.assertIn("name 'sliceyUndefinedName' is not defined", result["error"])
+
+            # What the script defines or guards itself is not reported.
+            result = run("import vtk.util.colors\nslicer.sliceyTestAttribute = 3\nprint(slicer.sliceyTestAttribute)\n"
+                         "del slicer.sliceyTestAttribute\n"
+                         "try:\n    slicer.util.sliceyNoSuchFunction()\nexcept AttributeError:\n    print('caught')")
+            self.assertTrue(result["success"], result["error"])
+            self.assertEqual(result["stdout"].split(), ["3", "caught"])
+
+            # Stepwise execution: what ran before the failing statement stays and is reported.
+            result = run("sliceyNode = slicer.mrmlScene.AddNewNodeByClass('vtkMRMLModelNode', 'SliceyStepwise')\n"
+                         "sliceyValue = 5\n"
+                         "sliceyNode.SliceyNoSuchMethod()\n"
+                         "sliceyValue = 6")
+            self.assertFalse(result["success"])
+            self.assertIn("Lines 1-2 of this script ran successfully", result["error"])
+            self.assertIn("sliceyNode = 'SliceyStepwise'", result["error"])
+            self.assertIn("from line 3 on", result["error"])
+            self.assertIsNotNone(slicer.mrmlScene.GetFirstNodeByName("SliceyStepwise"))
+
+            # The rest of the script is sent alone and uses the variables of the part that ran.
+            result = run("print(sliceyValue, sliceyNode.GetName())")
+            self.assertTrue(result["success"], result["error"])
+            self.assertEqual(result["stdout"].strip(), "5 SliceyStepwise")
+
+            # Without stepwise execution the whole script runs at once and the error has no such report.
+            result = PythonExecutor.executeInProcess("sliceyValue = 7\nslicer.util.sliceyNoSuchFunction()", stepwise=False)
+            self.assertFalse(result["success"])
+            self.assertNotIn("ran successfully", result["error"])
+
+            self.delayDisplay("Stepwise execution test passed")
+        finally:
+            PythonExecutor.resetPersistentVariables()
+            slicer.mrmlScene.Clear(0)
 
     def test_Skills(self):
         import os

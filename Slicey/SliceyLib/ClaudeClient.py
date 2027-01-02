@@ -123,9 +123,27 @@ PAST_CHAT_TOOLS = [
 ]
 
 
+STEPWISE_EXECUTION_NOTE = (
+    " When it runs in the user's current Slicer window, the code runs one top-level statement at a "
+    "time. If a statement raises an exception, the statements before it have taken effect and stay "
+    "(their nodes and variables too): the error says which lines ran, so send only the corrected "
+    "rest of the code, never the lines that already ran."
+)
+API_PRE_CHECK_NOTE = (
+    " Before that, the code is checked: if it uses a name that does not exist, nothing of it is run "
+    "and the error says so."
+)
+
+
 def activeTools():
-    """The tools Slicey currently offers."""
-    return TOOLS + (PAST_CHAT_TOOLS if Settings.getPastChatsAccess() else [])
+    """The tools Slicey currently offers. The description of run_python_in_slicer tells about
+    stepwise execution and the API pre-check when they are on (see Settings)."""
+    tools = TOOLS
+    if Settings.getStepwiseExecution():
+        note = STEPWISE_EXECUTION_NOTE + (API_PRE_CHECK_NOTE if Settings.getApiPreCheck() else "")
+        tools = [dict(tool, description=tool["description"] + note) if tool["name"] == "run_python_in_slicer" else tool
+                 for tool in TOOLS]
+    return tools + (PAST_CHAT_TOOLS if Settings.getPastChatsAccess() else [])
 
 
 def buildContextText():

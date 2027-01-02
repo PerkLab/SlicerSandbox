@@ -134,6 +134,29 @@ def setModel(model):
     setString("Model", model)
 
 
+def _onForLocalModels(key):
+    """A hidden setting that is "auto" (on for models of a local server), "on" or "off"."""
+    value = getString(key, "auto")
+    if value in ("on", "off"):
+        return value == "on"
+    return getBackend() == "server"
+
+
+def getStepwiseExecution():
+    """Stepwise execution: a script runs one top-level statement at a time, and if a statement
+    fails, the model is told which lines ran and sends only the rest. On for local models, which
+    otherwise often repeat the lines that already ran; the StepwiseExecution setting ("auto",
+    "on", "off") can force it."""
+    return _onForLocalModels("StepwiseExecution")
+
+
+def getApiPreCheck():
+    """API pre-check: a script that uses a name that does not exist (in slicer, slicer.util, vtk...)
+    is rejected before anything of it runs. Needs stepwise execution. On for local models; the
+    ApiPreCheck setting ("auto", "on", "off") can force it."""
+    return _onForLocalModels("ApiPreCheck")
+
+
 def getBackend():
     backend = getString("Backend", DEFAULT_BACKEND)
     return backend if backend in dict(BACKENDS) else DEFAULT_BACKEND
